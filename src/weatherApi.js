@@ -40,15 +40,24 @@ export async function searchCities(query, signal) {
     const params = new URLSearchParams({ name, count: '10', language: 'en', format: 'json' });
     const data = await getJson(`${GEOCODING_URL}?${params}`, 'City search', signal);
 
-    return (data.results || []).map((result) => ({
+    const cities = (data.results || []).map((result) => ({
         id: result.id,
         name: result.name,
         latitude: result.latitude,
         longitude: result.longitude,
-        label: [result.name, result.admin1, result.country]
-            .filter((part, index, parts) => part && parts.indexOf(part) === index)
-            .join(', '),
+        label: joinUniqueParts([result.name, result.admin1, result.country]),
+        detailedLabel: joinUniqueParts([result.name, result.admin2, result.admin1, result.country]),
     }));
+
+    // Towns with the same name in the same state/country also show their county.
+    return cities.map(({ detailedLabel, ...city }) => {
+        const isDuplicate = cities.some((other) => other.id !== city.id && other.label === city.label);
+        return isDuplicate ? { ...city, label: detailedLabel } : city;
+    });
+}
+
+function joinUniqueParts(parts) {
+    return parts.filter((part, index) => part && parts.indexOf(part) === index).join(', ');
 }
 
 export async function reverseGeocode(latitude, longitude) {
@@ -60,9 +69,7 @@ export async function reverseGeocode(latitude, longitude) {
     const data = await getJson(`${REVERSE_GEOCODING_URL}?${params}`, 'Location lookup');
 
     const name = data.city || data.locality || data.principalSubdivision;
-    return [name, data.principalSubdivision, data.countryName]
-        .filter((part, index, parts) => part && parts.indexOf(part) === index)
-        .join(', ');
+    return joinUniqueParts([name, data.principalSubdivision, data.countryName]);
 }
 
 export async function getForecast(latitude, longitude) {
@@ -75,6 +82,10 @@ export async function getForecast(latitude, longitude) {
         temperature_unit: 'fahrenheit',
         wind_speed_unit: 'mph',
         timezone: 'auto',
+        // Open-Meteo formats local times with one fixed UTC offset for the whole
+        // response, which is wrong after a daylight-saving change. Unix times are
+        // formatted with the location's IANA time zone instead.
+        timeformat: 'unixtime',
         // One extra day so the 3-hour cards can always cover a full 5 days from now.
         forecast_days: String(FORECAST_DAYS + 1),
     });
@@ -82,24 +93,34 @@ export async function getForecast(latitude, longitude) {
     return parseForecast(data);
 }
 
-// Open-Meteo returns local times like "2026-11-29" or "2026-11-29T17:00"
-// (no offset) because of timezone=auto, so parse them as plain strings.
-function getDayName(isoDateTime) {
-    const [year, month, day] = isoDateTime.slice(0, 10).split('-').map(Number);
+function getDayName(isoDate) {
+    const [year, month, day] = isoDate.split('-').map(Number);
     return DAYS[new Date(year, month - 1, day).getDay()];
 }
 
-function getHourLabel(isoDateTime) {
-    const hour = Number(isoDateTime.slice(11, 13));
-    const suffix = hour < 12 ? 'AM' : 'PM';
-    return `${hour % 12 === 0 ? 12 : hour % 12} ${suffix}`;
+// Local "YYYY-MM-DD" date of a Unix time, using the response's fixed offset
+// (the same offset Open-Meteo uses to choose the daily forecast dates).
+function getFixedOffsetDate(unixTime, utcOffsetSeconds) {
+    return new Date((unixTime + utcOffsetSeconds) * 1000).toISOString().slice(0, 10);
+}
+
+function formatInTimeZone(unixTime, timeZone, utcOffsetSeconds, options) {
+    try {
+        return new Intl.DateTimeFormat('en-US', { ...options, timeZone }).format(unixTime * 1000);
+    } catch (err) {
+        // Unknown time zone name: fall back to the response's fixed offset.
+        return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' })
+            .format((unixTime + utcOffsetSeconds) * 1000);
+    }
 }
 
 export function parseForecast(data) {
     const { current, hourly, daily } = data;
+    const utcOffsetSeconds = data.utc_offset_seconds || 0;
+    const timeZone = data.timezone || 'UTC';
 
-    const currentHour = current.time.slice(0, 13);
-    let start = hourly.time.findIndex((time) => time.slice(0, 13) >= currentHour);
+    // First hourly slot containing the current time.
+    let start = hourly.time.findIndex((time) => time > current.time - 3600);
     if (start === -1) {
         start = 0;
     }
@@ -112,8 +133,8 @@ export function parseForecast(data) {
     ) {
         hourlyCards.push({
             time: hourly.time[i],
-            day: getDayName(hourly.time[i]),
-            hour: getHourLabel(hourly.time[i]),
+            day: formatInTimeZone(hourly.time[i], timeZone, utcOffsetSeconds, { weekday: 'long' }),
+            hour: formatInTimeZone(hourly.time[i], timeZone, utcOffsetSeconds, { hour: 'numeric', hour12: true }),
             temp: hourly.temperature_2m[i],
             code: hourly.weather_code[i],
             isDay: hourly.is_day[i] === 1,
@@ -121,14 +142,23 @@ export function parseForecast(data) {
         });
     }
 
-    const dailyCards = daily.time.slice(0, FORECAST_DAYS).map((date, i) => ({
-        date,
-        day: i === 0 ? 'Today' : getDayName(date),
-        high: daily.temperature_2m_max[i],
-        low: daily.temperature_2m_min[i],
-        code: daily.weather_code[i],
-        description: getWeatherDescription(daily.weather_code[i]),
-    }));
+    const dailyDates = daily.time.map((time) => getFixedOffsetDate(time, utcOffsetSeconds));
+    let today = dailyDates.indexOf(getFixedOffsetDate(current.time, utcOffsetSeconds));
+    if (today === -1) {
+        today = 0;
+    }
+
+    const dailyCards = [];
+    for (let i = today; i < daily.time.length && dailyCards.length < FORECAST_DAYS; i++) {
+        dailyCards.push({
+            date: dailyDates[i],
+            day: i === today ? 'Today' : getDayName(dailyDates[i]),
+            high: daily.temperature_2m_max[i],
+            low: daily.temperature_2m_min[i],
+            code: daily.weather_code[i],
+            description: getWeatherDescription(daily.weather_code[i]),
+        });
+    }
 
     return {
         current: {
