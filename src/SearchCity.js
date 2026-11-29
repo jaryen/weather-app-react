@@ -12,6 +12,7 @@ class SearchCity extends React.Component {
 
         this.state = {
             places: [],
+            selectedPlace: null,
             inputValue: '',
             loading: false,
             searchError: null,
@@ -72,9 +73,20 @@ class SearchCity extends React.Component {
     }
 
     handleSelect(event, value) {
+        this.setState({ selectedPlace: value });
         if (value) {
             this.props.onCitySelect(value);
         }
+    }
+
+    // MUI warns when the selected value is missing from `options`, so the
+    // selected city stays in `options`, while only the latest results are shown.
+    getOptions() {
+        const { places, selectedPlace } = this.state;
+        if (selectedPlace && !places.some((place) => place.id === selectedPlace.id)) {
+            return [selectedPlace, ...places];
+        }
+        return places;
     }
 
     getNoOptionsText() {
@@ -91,10 +103,10 @@ class SearchCity extends React.Component {
         return (
             <Autocomplete
                 id="citysearch-autocomplete"
-                options={this.state.places}
+                options={this.getOptions()}
                 getOptionLabel={(option) => option.label}
                 isOptionEqualToValue={(option, value) => option.id === value.id}
-                filterOptions={(options) => options}
+                filterOptions={() => this.state.places}
                 renderOption={(props, option) => (
                     <li {...props} key={option.id}>{option.label}</li>
                 )}
@@ -113,6 +125,7 @@ class SearchCity extends React.Component {
                         }}
                     />
                 )}
+                value={this.state.selectedPlace}
                 inputValue={this.state.inputValue}
                 onInputChange={this.handleInputChange}
                 onChange={this.handleSelect}
