@@ -3,103 +3,70 @@ import Grid from '@mui/material/Grid';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Typography from '@mui/material/Typography';
-
-// Open Weather API Key
-// const API_KEY = process.env.REACT_APP_WEATHER_API_KEY;
+import { WeatherIcon } from './weatherCodes';
+import { formatTemp, FORECAST_DAYS, HOURS_BETWEEN_CARDS } from './weatherApi';
 
 const tempTextStyle = {
     color: "white",
-}
+};
 
-/* const tempCard = {
-    day: null,
-    temp: null,
-    high_temp: null,
-    low_temp: null,
-}
-var tempCards = []; */
+const cardStyle = {
+    bgcolor: 'primary.main',
+    boxShadow: 3,
+    minWidth: 140,
+};
 
-const cnt = 5;
-
-class GetTempData extends React.Component {
-    /* constructor(props) {
-        super(props);
-    } */
-
-    /* componentDidMount() {
-        let locPromise = new Promise(function(resolve, reject) {
-            navigator.geolocation.getCurrentPosition(resolve, reject);
-        });
-
-        locPromise
-            .then((value) => {
-                let lat = value.coords.latitude;
-                let lon = value.coords.longitude;
-
-                // Get weather based off lat and lon.
-                fetch(`https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&cnt=${cnt}&appid=${API_KEY}&units=imperial`)
-                    .then(res => res.json())
-                    .then(json => {
-                        this.props.onDataLoaded();
-
-                        tempCards = [];
-
-                        // Fill array with temperature data cards
-                        for (let i = 0; i < cnt; i++) {
-                            let currTempCard = Object.create(tempCard);
-                            let tempData = json.list[i].main;
-                            currTempCard.day = json.list[i].dt_txt;
-                            currTempCard.temp = tempData.temp;
-                            currTempCard.high_temp = tempData.temp_max;
-                            currTempCard.low_temp = tempData.temp_min;
-                            tempCards.push(currTempCard);
-                        }
-
-                        // console.log(tempCards);
-                    })
-                    .catch(err => console.error(err));
-            })
-            .catch(err => console.error(err));
-    } */
-
-    render() {
-        if (!this.props.dataIsLoaded) {
-            return (
-                <p>Please wait...</p>
-            )
-        } else {
-            return(
-                <Grid container justifyContent="space-evenly" columns={cnt} spacing={2}>
-                    {/* Take each object in tempCards arr and create
-                    a new Card component out of them.
-                    Return an array of card components */}
-                    {this.props.tempCards.map(function(tempCard) {
-                        return(
-                            <Grid item>
-                                <Card
-                                    sx={{
-                                        bgcolor: 'primary.main',
-                                        boxShadow: 3,
-                                    }} 
-                                >
-                                    <CardContent>
-                                        <Typography style={tempTextStyle}>
-                                            {tempCard.day} <br/>
-                                            Time: {tempCard.time} <br/>
-                                            {tempCard.icon} <br/>
-                                            Temperature: {tempCard.temp} <br/>
-                                            High: {tempCard.high_temp} <br/>
-                                            Low: {tempCard.low_temp} 
-                                        </Typography>
-                                    </CardContent>
-                                </Card>
-                            </Grid>
-                        );
-                    })}
-                </Grid>
-            );
-        }
+// Shows the daily and 3-hour forecast cards for the selected location.
+function GetTempData({ forecast }) {
+    if (!forecast) {
+        return null;
     }
+
+    return (
+        <div>
+            <Typography variant="h5" component="h2" sx={{ mb: 2 }}>
+                {FORECAST_DAYS}-Day Forecast
+            </Typography>
+            <Grid container justifyContent="space-evenly" spacing={2} sx={{ mb: 4 }}>
+                {forecast.daily.map((dayCard) => (
+                    <Grid item key={dayCard.date}>
+                        <Card sx={cardStyle} data-testid="daily-card">
+                            <CardContent>
+                                <Typography style={tempTextStyle}>
+                                    {dayCard.day} <br />
+                                    <WeatherIcon code={dayCard.code} /> <br />
+                                    {dayCard.description} <br />
+                                    High: {formatTemp(dayCard.high)} <br />
+                                    Low: {formatTemp(dayCard.low)}
+                                </Typography>
+                            </CardContent>
+                        </Card>
+                    </Grid>
+                ))}
+            </Grid>
+
+            <Typography variant="h5" component="h2" sx={{ mb: 2 }}>
+                {HOURS_BETWEEN_CARDS}-Hour Forecast
+            </Typography>
+            <Grid container justifyContent="space-evenly" spacing={2}>
+                {forecast.hourly.map((hourCard) => (
+                    <Grid item key={hourCard.time}>
+                        <Card sx={cardStyle} data-testid="hourly-card">
+                            <CardContent>
+                                <Typography style={tempTextStyle}>
+                                    {hourCard.day} <br />
+                                    Time: {hourCard.hour} <br />
+                                    <WeatherIcon code={hourCard.code} isDay={hourCard.isDay} /> <br />
+                                    {hourCard.description} <br />
+                                    Temperature: {formatTemp(hourCard.temp)}
+                                </Typography>
+                            </CardContent>
+                        </Card>
+                    </Grid>
+                ))}
+            </Grid>
+        </div>
+    );
 }
 
 export default GetTempData;

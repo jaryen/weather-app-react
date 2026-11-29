@@ -1,38 +1,10 @@
 import React from "react";
 import Autocomplete from '@mui/material/Autocomplete';
 import TextField from '@mui/material/TextField';
-import UilSnowflake from '@iconscout/react-unicons/icons/uil-snowflake';
-import UilSun from '@iconscout/react-unicons/icons/uil-sun';
-import UilRain from '@iconscout/react-unicons/icons/uil-raindrops';
-import UilCloudy from '@iconscout/react-unicons/icons/uil-clouds';
-import UilWarm from '@iconscout/react-unicons/icons/uil-cloud-sun';
+import CircularProgress from '@mui/material/CircularProgress';
+import { searchCities } from './weatherApi';
 
-// Open Weather API Key
-const API_KEY = process.env.REACT_APP_WEATHER_API_KEY;
-
-// Geoapify API Key
-const GEOAPIFY_AUTOCOMPLETE_API_KEY = process.env.REACT_APP_GEOAPIFY_API_KEY;
-
-// Data for holding forecast info.
-const cnt = 40;
-const tempCard = {
-    day: null,
-    time: null,
-    temp: null,
-    high_temp: null,
-    low_temp: null,
-    icon: null,
-};
-var tempCards = [];
-const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-// Data for holding city info.
-const address = {
-    city_name: null,
-    state_code: null,
-    country_code: null,
-    address: null
-};
+const SEARCH_DELAY_MS = 300;
 
 class SearchCity extends React.Component {
     constructor(props) {
@@ -40,148 +12,128 @@ class SearchCity extends React.Component {
 
         this.state = {
             places: [],
-            searchTerm: null
-        }
+            selectedPlace: null,
+            inputValue: '',
+            loading: false,
+            searchError: null,
+        };
 
-        this.addressAutocomplete = this.addressAutocomplete.bind(this);
-        this.handleChange = this.handleChange.bind(this);
-        this.handleSubmit = this.handleSubmit.bind(this);
-        this.handleAutoSubmit = this.handleAutoSubmit.bind(this);
+        this.searchTimeout = null;
+        this.abortController = null;
+
+        this.handleInputChange = this.handleInputChange.bind(this);
+        this.handleSelect = this.handleSelect.bind(this);
     }
 
-    async callWeatherAPI(city_name, state_code, country_code) {
-        const response = await fetch(`https://api.openweathermap.org/data/2.5/weather?q=${city_name},${state_code},${country_code}&appid=${API_KEY}&units=imperial`)
-            .catch((err) => {
-                console.error("Weather API call has error: ", err);
-            });
-
-        if (response.ok) {
-            return await response.json();
-        } else {
-            throw new Error("Weather API call has invalid input.");
+    componentWillUnmount() {
+        clearTimeout(this.searchTimeout);
+        if (this.abortController) {
+            this.abortController.abort();
         }
     }
 
-    async callForecastAPI(data) {
-        const response = await fetch(`https://api.openweathermap.org/data/2.5/forecast?lat=${data.coord.lat}&lon=${data.coord.lon}&cnt=${cnt}&appid=${API_KEY}&units=imperial`)
-            .catch((err) => {
-                console.error("Forecast API call has error: ", err);
-            });
+    handleInputChange(event, value, reason) {
+        this.setState({ inputValue: value });
 
-        if (response.ok) {
-            return await response.json();
-        } else {
-            throw new Error("Forecast API call has invalid input.");
+        // Selecting an option also changes the input text; don't search again.
+        if (reason === 'reset') {
+            return;
         }
+
+        clearTimeout(this.searchTimeout);
+        if (this.abortController) {
+            this.abortController.abort();
+            this.abortController = null;
+        }
+
+        if (value.trim().length < 2) {
+            this.setState({ places: [], loading: false, searchError: null });
+            return;
+        }
+
+        this.setState({ loading: true, searchError: null });
+        this.searchTimeout = setTimeout(() => this.fetchPlaces(value), SEARCH_DELAY_MS);
     }
 
-    async addressAutocomplete(event, value) {      
-        fetch(`https://api.geoapify.com/v1/geocode/autocomplete?text=${value}&type=city&format=json&apiKey=${GEOAPIFY_AUTOCOMPLETE_API_KEY}`)
-            .then((res) => {
-                if (res.ok) {
-                    return res.json();
-                } else {
-                    throw new Error("Geoapify API call has invalid input.");
-                }
-            })
-            .then((data) => {
-                let results = data.results;
-                console.log(results);
+    async fetchPlaces(value) {
+        const controller = new AbortController();
+        this.abortController = controller;
 
-                let addresses = [];
-                for (let i = 0; i < results.length; i++) {
-                    let currAddress = Object.create(address);
-                    currAddress.city_name = results[i].city;
-                    currAddress.state_code = results[i].state_code;
-                    currAddress.country_code = results[i].country_code;
-                    currAddress.address = results[i].formatted;
-                    addresses.push(currAddress);
-                }
-
-                this.setState({places: addresses});
-                console.log(this.state.places);
-            })
-            .catch((err) => {
-                console.error('Error calling Geoapify API: ', err);
-            });
-    }
-    
-    // Search City API Call
-    async searchCity(city_name, state_code, country_code) {
-        console.log("City Searched: " + city_name);
-
-        let weatherData = await this.callWeatherAPI(city_name, state_code, country_code);
-        let forecastData = await this.callForecastAPI(weatherData);
-
-        // Empty temperature cards array
-        tempCards = [];
-
-        // Fill array with temperature data cards
-        for (let i = 0; i < cnt; i++) {
-            let currTempCard = Object.create(tempCard);
-            let tempData = forecastData.list[i].main;
-            currTempCard.day = days[new Date(forecastData.list[i].dt * 1000).getDay()];
-            currTempCard.time = forecastData.list[i].di_text;
-            currTempCard.temp = tempData.temp;
-            currTempCard.high_temp = tempData.temp_max;
-            currTempCard.low_temp = tempData.temp_min;
-
-            if (forecastData.list[i].weather[0].main === "Rain") {
-                currTempCard.icon = <UilRain size="100" color="#61DAFB" />
-            } else {
-                if (tempData.temp < 30) {
-                    currTempCard.icon = <UilSnowflake size="100" color="#61DAFB" />
-                } else if (tempData.temp < 50) {
-                    currTempCard.icon = <UilCloudy size="100" color="#61DAFB" />
-                } else if (tempData.temp < 70) {
-                    currTempCard.icon = <UilWarm size="100" color="#61DAFB" />
-                } else if (tempData.temp < 90) {
-                    currTempCard.icon = <UilSun size="100" color="#61DAFB" />
-                } else {
-                    currTempCard.icon = <UilSun size="100" color="#61DAFB" />
-                }
+        try {
+            const places = await searchCities(value, controller.signal);
+            if (!controller.signal.aborted) {
+                this.setState({ places, loading: false });
             }
-
-            tempCards.push(currTempCard);
+        } catch (err) {
+            if (!controller.signal.aborted) {
+                console.error(err);
+                this.setState({ places: [], loading: false, searchError: 'City search failed. Please try again.' });
+            }
         }
-
-        // Send this data to GetWeatherData
-        this.props.onCitySubmit(city_name);
-        this.props.onLatLonChange(weatherData.coord.lat, weatherData.coord.lon);
-        this.props.onTempChange(weatherData.main.temp);
-
-        // Send this data to GetTempData
-        this.props.onTempCardsChange(tempCards);
     }
 
-    handleChange(event) {
-        this.props.onCitySearchChange(event.target.value);
-        this.addressAutocomplete(event, event.target.value);
+    handleSelect(event, value) {
+        this.setState({ selectedPlace: value });
+        if (value) {
+            this.props.onCitySelect(value);
+        }
     }
 
-    handleSubmit(event) {
-        this.searchCity(this.props.citysearch);
-        event.preventDefault();
+    // MUI warns when the selected value is missing from `options`, so the
+    // selected city stays in `options`, while only the latest results are shown.
+    getOptions() {
+        const { places, selectedPlace } = this.state;
+        if (selectedPlace && !places.some((place) => place.id === selectedPlace.id)) {
+            return [selectedPlace, ...places];
+        }
+        return places;
     }
 
-    handleAutoSubmit(event, value) {
-        // Set current state search term to the selected
-        // value.
-        this.setState({searchTerm: value}, function() {this.searchCity(this.state.searchTerm.city_name, this.state.searchTerm.state_code, this.state.searchTerm.country_code)});
+    getNoOptionsText() {
+        if (this.state.searchError) {
+            return this.state.searchError;
+        }
+        if (this.state.inputValue.trim().length < 2) {
+            return 'Type at least 2 characters';
+        }
+        return 'No cities found';
     }
 
     render() {
         return (
-            <Autocomplete 
+            <Autocomplete
                 id="citysearch-autocomplete"
-                options={this.state.places}
-                getOptionLabel={(option) => option.address}
-                renderInput={(params) => <TextField {...params} label="City Name" />}
-                freeSolo
-                disableClearable
-                onInputChange={this.addressAutocomplete}
-                onChange={this.handleAutoSubmit}
-                value={this.state.searchTerm || null}
+                options={this.getOptions()}
+                getOptionLabel={(option) => option.label}
+                isOptionEqualToValue={(option, value) => option.id === value.id}
+                filterOptions={() => this.state.places}
+                renderOption={(props, option) => (
+                    <li {...props} key={option.id}>{option.label}</li>
+                )}
+                renderInput={(params) => (
+                    <TextField
+                        {...params}
+                        label="City Name"
+                        InputProps={{
+                            ...params.InputProps,
+                            endAdornment: (
+                                <>
+                                    {this.state.loading ? <CircularProgress color="inherit" size={20} /> : null}
+                                    {params.InputProps.endAdornment}
+                                </>
+                            ),
+                        }}
+                    />
+                )}
+                value={this.state.selectedPlace}
+                inputValue={this.state.inputValue}
+                onInputChange={this.handleInputChange}
+                onChange={this.handleSelect}
+                loading={this.state.loading}
+                loadingText="Searching..."
+                noOptionsText={this.getNoOptionsText()}
+                autoHighlight
+                blurOnSelect
             />
         );
     }
